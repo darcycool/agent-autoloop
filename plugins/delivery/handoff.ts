@@ -28,6 +28,27 @@ export function retryState(timers: Timer[]): RetryState | undefined {
   return saved ? JSON.parse(saved) : undefined;
 }
 
+function carried(timers: Timer[], head: string, checkRecovery?: DeliveryIO["checkRecovery"]) {
+  const previous = retryState(timers);
+  const count = previous?.head === head ? previous : { head, github: 0, execution: 0 };
+  if (checkRecovery?.head === head) count.checkAfter = checkRecovery.after;
+  return count;
+}
+
+/** A full check still going isn't a failed try: look again in a minute with the counts as they were. */
+export function waitHandoff(
+  timers: Timer[],
+  head: string,
+  now = Date.now(),
+  checkRecovery?: DeliveryIO["checkRecovery"],
+) {
+  return {
+    key: retryKey,
+    at: new Date(now + retryInterval).toISOString(),
+    about: JSON.stringify(carried(timers, head, checkRecovery)),
+  };
+}
+
 export function retryHandoff(
   timers: Timer[],
   head: string,
@@ -36,9 +57,7 @@ export function retryHandoff(
   canReturn = true,
   checkRecovery?: DeliveryIO["checkRecovery"],
 ) {
-  const previous = retryState(timers);
-  const count = previous?.head === head ? previous : { head, github: 0, execution: 0 };
-  if (checkRecovery?.head === head) count.checkAfter = checkRecovery.after;
+  const count = carried(timers, head, checkRecovery);
   const kind = hiccup ? "github" : "execution";
   const limit = hiccup ? 60 : 5;
   count[kind] = Math.min(count[kind] + 1, limit);
@@ -60,13 +79,13 @@ const matter = (text: string) =>
 export function tellReturn(program: string, repo: string, number: number, head: string, reason: string) {
   const key = matter(`${repo.split("/")[1]}.${number}.${head.slice(0, 12)}`);
   const url = `https://github.com/${repo}/pull/${number}`;
-  const text = question({ number, title: "", body: reason, html_url: url }).text.slice(0, 300);
+  const text = [...question({ number, title: "", body: reason, html_url: url }).text].slice(0, 300).join("");
   runHook(program, { key, text: `上线流程停在 ${repo} 的第 ${number} 项改动。\n${text}\n${url}` }, 60_000);
 }
 
 export function tellQuestion(program: string, repo: string, issue: Parameters<typeof question>[0]) {
   const { text, title } = question(issue);
   const key = matter(`ask.${repo.split("/")[1]}.${issue.number}`);
-  const body = text === issue.html_url ? "" : `${text.slice(0, 600)}\n`;
+  const body = text === issue.html_url ? "" : `${[...text].slice(0, 600).join("")}\n`;
   runHook(program, { key, text: `云端有件事需要你决定。\n${title}\n${body}${issue.html_url}` }, 60_000);
 }

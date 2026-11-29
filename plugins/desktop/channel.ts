@@ -64,7 +64,7 @@ function hasDesktop() {
 function show(title: string) {
   const [program, args] = notifyCommand(title);
   return new Promise<void>((resolve, reject) => {
-    execFile(program, args, { timeout: 30_000 }, (error) => (error ? reject(error) : resolve()));
+    execFile(program, args, { timeout: 30_000, windowsHide: true }, (error) => (error ? reject(error) : resolve()));
   });
 }
 
@@ -90,7 +90,7 @@ export default async function desktop({ hub, log, signal }: ChannelContext) {
       continue;
     }
     try {
-      await show(card.title);
+      await show(card.rule && card.rule !== card.title ? `${card.title}\n来源：${card.rule}` : card.title);
       await hub.delivered(card.id, card.version, `shown-${card.id}`);
     } catch (error) {
       log(`卡片 ${card.id} 的桌面通知没发出：${error}`);

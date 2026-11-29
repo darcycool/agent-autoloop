@@ -19,6 +19,8 @@ type RuleWords = { skill?: string; prompt?: string };
 /** A session's name for clients that take it from the first line: {subject} and {id} filled in by the worker. */
 type RuleOptions = RuleWords & {
   title?: string;
+  /** The owner's labels, say for a project or a team: the hub only carries them, to clients and to the rule's rounds. */
+  tags?: string[];
   parallel?: number;
   maxActive?: number;
   resume?: boolean;
@@ -37,6 +39,9 @@ export type Elsewhere = RuleWords & {
   to: string;
   cron: string;
   where: string;
+  /** What its app runs it on, only to be shown: the hub starts nothing with them. */
+  model?: string;
+  effort?: string;
   cwd?: string;
 };
 type Registered = { sources: Record<string, Source>; agents: Record<string, Agent>; channels: Record<string, Channel> };

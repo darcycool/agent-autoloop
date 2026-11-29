@@ -13,18 +13,32 @@ export function commitOf(root = ROOT) {
     // Only a checkout has its own .git entry; unpacked copies must not inherit a parent repository's commit.
     if (!existsSync(path.join(root, ".git"))) return "dev";
     const args = ["-C", root, "rev-parse", "HEAD"];
-    return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return execFileSync("git", args, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    }).trim();
   } catch {
     return "dev";
   }
 }
 
-/** The release this commit is, if it is one. A try-out tag left on the same commit gives way to the release it became. */
+/**
+ * The release this commit is, if it is one. A try-out tag left on the same commit gives way to the release it became.
+ * A deployment unpacked from a tag has no tag of its own: the environment it was started with carries it, the way
+ * `AGENT_AUTOLOOP_COMMIT` carries the commit. A value that isn't a version counts for nothing.
+ */
 export function releaseOf(root = ROOT) {
+  const fromEnv = process.env.AGENT_AUTOLOOP_RELEASE?.trim();
+  if (fromEnv) return /^v\d+\.\d+\.\d+(-[a-z0-9.]+)?$/.test(fromEnv) ? fromEnv : null;
   try {
     if (!existsSync(path.join(root, ".git"))) return null;
     const args = ["-C", root, "tag", "--points-at", "HEAD"];
-    const tags = execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n");
+    const tags = execFileSync("git", args, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    }).split("\n");
     return tags.find((tag) => /^v\d+\.\d+\.\d+$/.test(tag)) ?? tags.find((tag) => /^v\d+\.\d+\.\d+-/.test(tag)) ?? null;
   } catch {
     return null;

@@ -52,6 +52,16 @@ export class DeliveryRefusal extends Error {
 
 export class DeliverySuperseded extends Error {}
 
+/** GitHub has the full check and it is going: only GitHub's own time limits end it, so outlasting a round isn't a failure. */
+export class ChecksStillRunning extends Error {
+  readonly head: string;
+
+  constructor(head: string, waited: unknown) {
+    super(waited instanceof Error ? waited.message : String(waited), { cause: waited });
+    this.head = head;
+  }
+}
+
 const FINDINGS = "审查发现问题，修复后推新提交才会重审";
 const STALL = 10 * 60_000;
 const labels = (pr: any) => new Set<string>((pr.labels ?? []).map((label: any) => label.name));
@@ -91,19 +101,16 @@ export async function fullCheck(
   config: Settings,
   io: DeliveryIO,
   after = 0,
+  startedAt = io.now?.() ?? Date.now(),
 ): Promise<"passed" | "waiting" | "failed" | "stalled"> {
   const { job } = config.check;
   const run = await newestCheck(head, config, io);
-  if (!run || run.id <= after) return "waiting";
+  const now = io.now?.() ?? Date.now();
+  if (!run || run.id <= after) return now - startedAt > STALL ? "stalled" : "waiting";
   const { jobs } = await io.api(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
-  if (
-    !jobs.length &&
-    ["queued", "waiting", "pending"].includes(run.status) &&
-    (io.now?.() ?? Date.now()) - Date.parse(run.created_at) > STALL
-  )
-    return "stalled";
   const required = jobs.filter((candidate: any) => candidate.name === job || candidate.name.startsWith(`${job} (`));
-  if (!required.length) return "waiting";
+  if (!required.length)
+    return run.status !== "completed" && now - Date.parse(run.created_at) > STALL ? "stalled" : "waiting";
   if (run.status === "completed" && run.conclusion !== "success") return "failed";
   const finished = (item: any) => item.status === "completed" && item.conclusion === "success";
   return finished(run) && required.every(finished) ? "passed" : "waiting";
@@ -278,6 +285,7 @@ export async function deliver(
       if (io.checkRecovery?.head === head) io.checkRecovery.after = after;
       await io.api(`pulls/${number}/ready`, {}, "POST");
     }
+    let checkStartedAt = io.now?.() ?? Date.now();
     let merging = false;
     let autoRequested = false;
     const stopAuto = async () => {
@@ -289,7 +297,7 @@ export async function deliver(
     };
     try {
       for (;;) {
-        const state = await fullCheck(head, config, io, after);
+        const state = await fullCheck(head, config, io, after, checkStartedAt);
         pr = await io.api(`pulls/${number}`);
         if (pr.merged_at) break rounds;
         if (pr.head.sha !== head) {
@@ -323,6 +331,7 @@ export async function deliver(
           after = (await newestCheck(head, config, io))?.id ?? 0;
           io.checkRecovery.after = after;
           await io.api(`pulls/${number}/ready`, {}, "POST");
+          checkStartedAt = io.now?.() ?? Date.now();
           continue;
         }
         if (state === "failed") {
@@ -388,7 +397,14 @@ export async function deliver(
             if (!auto || !pr.auto_merge) throw new Error("尚未确认合并，稍后继续核实");
           }
         }
-        await io.wait();
+        try {
+          await io.wait();
+        } catch (error) {
+          // A finished run waits too when its required job was skipped or isn't there; only one still going ends on its own.
+          const going = state === "waiting" ? await newestCheck(head, config, io) : undefined;
+          if (going && going.id > after && going.status !== "completed") throw new ChecksStillRunning(head, error);
+          throw error;
+        }
       }
     } catch (error) {
       await stopAuto();

@@ -68,9 +68,10 @@ test("clear-unrouted persists only the local display cutoff, preserves history, 
   assert.equal(saved().status.unroutedThrough, cutoff, "clearing twice does not forget the cutoff");
 });
 
-test("JSON and failed requests never change the saved cutoff", async () => {
+test("invalid flags and failed requests never change the saved cutoff", async () => {
   const before = readFileSync(file, "utf8");
   await assert.rejects(cli("--json", "--clear-unrouted"), /不能.*一起用/);
+  await assert.rejects(cli("--clear-unrouted=false"), /--clear-unrouted 不接参数值/);
   assert.equal(readFileSync(file, "utf8"), before);
   writeFileSync(file, JSON.stringify({ ...saved(), owner: "wrong-owner-key" }));
   const bad = readFileSync(file, "utf8");
